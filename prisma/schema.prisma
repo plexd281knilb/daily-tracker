@@ -1,0 +1,99 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model AppConfig {
+  id             String   @id @default("global")
+  passcodeHash   String
+  profileName    String   @default("Daily Tracker")
+  flareThreshold Int      @default(5)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model AiSettings {
+  id                String   @id @default("global")
+  preferLocalOllama Boolean  @default(true)
+  ollamaUrl         String?
+  ollamaModel       String?
+  geminiApiKeyEnc   String?
+  geminiModel       String   @default("gemini-3.5-flash-lite")
+  updatedAt         DateTime @updatedAt
+}
+
+model ProductCatalog {
+  id             String        @id @default(cuid())
+  barcode        String?       @unique
+  name           String
+  brand          String?
+  category       String        @default("FOOD")
+  ingredientsRaw String?
+  ingredientsJson String       @default("[]")
+  allergensJson  String        @default("[]")
+  imageUrl       String?
+  source         String        @default("manual")
+  isFavorite     Boolean       @default(false)
+  useCount       Int           @default(0)
+  lastUsedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  logs           ExposureLog[]
+
+  @@index([category])
+  @@index([isFavorite])
+}
+
+model ExposureLog {
+  id              String          @id @default(cuid())
+  occurredAt      DateTime        @default(now())
+  localDate       String
+  timeSlot        String          @default("OTHER")
+  category        String          @default("FOOD")
+  productId       String?
+  product         ProductCatalog? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  barcode         String?
+  itemName        String
+  brand           String?
+  ingredientsRaw  String?
+  ingredientsJson String          @default("[]")
+  allergensJson   String          @default("[]")
+  photoUrl        String?
+  notes           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([localDate])
+  @@index([occurredAt])
+  @@index([category])
+}
+
+model HandCheckIn {
+  id           String   @id @default(cuid())
+  occurredAt   DateTime @default(now())
+  localDate    String
+  timeSlot     String   @default("MORNING")
+  severity     Int
+  symptomsJson String   @default("[]")
+  areasJson    String   @default("[]")
+  photoUrl     String?
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([localDate])
+  @@index([occurredAt])
+}
+
+model TriggerWatchItem {
+  id         String   @id @default(cuid())
+  term       String   @unique
+  label      String
+  category   String   @default("BOTH")
+  sourceNote String?
+  createdAt  DateTime @default(now())
+}

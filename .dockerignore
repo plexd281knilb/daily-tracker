@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env
+.env.*
+data
+scratch
+scripts
+*.db
+*.db-*
+.eslintcache
+README.md
