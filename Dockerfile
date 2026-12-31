@@ -24,7 +24,7 @@ ENV NEXT_PUBLIC_BUILD_NUMBER=${BUILD_NUMBER}
 ENV DATABASE_URL="file:./prisma/dev.db"
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN npx next typegen && npx tsc --noEmit && npm run build && rm -f /app/prisma/dev.db*
+RUN mkdir -p /app/public && npx next typegen && npx tsc --noEmit && npm run build && rm -f /app/prisma/dev.db*
 
 FROM ${BASE_IMAGE} AS runner
 WORKDIR /app
