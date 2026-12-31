@@ -12,6 +12,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MessageSquareWarning,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -25,6 +26,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSession } from "@/components/session-context";
+import { buildAntigravityIssuePrompt, ISSUE_CATEGORY_LABELS } from "@/lib/issues";
+import type { IssueReportDTO } from "@/lib/types";
 import { getAppVersionInfo } from "@/lib/version";
 
 const PUBLIC_ICON_URL = "https://dailytracker.domshomelab.com/api/icon";
@@ -86,6 +89,15 @@ export function SettingsClient() {
   const [iconMsg, setIconMsg] = useState<string | null>(null);
   const [iconErr, setIconErr] = useState<string | null>(null);
 
+  // Website Issues Log
+  const [issues, setIssues] = useState<IssueReportDTO[]>([]);
+  const [openIssueCount, setOpenIssueCount] = useState(0);
+  const [issuesFilter, setIssuesFilter] = useState<"OPEN" | "RESOLVED" | "ALL">("OPEN");
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [issuesErr, setIssuesErr] = useState<string | null>(null);
+  const [copiedIssueId, setCopiedIssueId] = useState<string | null>(null);
+  const [busyIssueId, setBusyIssueId] = useState<string | null>(null);
+
   useEffect(() => {
     setProfileName(initialName);
     setFlareThreshold(String(initialThreshold));
@@ -132,6 +144,75 @@ export function SettingsClient() {
   useEffect(() => {
     loadAi(false);
   }, [loadAi]);
+
+  const loadIssues = useCallback(async () => {
+    setIssuesLoading(true);
+    setIssuesErr(null);
+    try {
+      const res = await fetch("/api/issues?status=ALL", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok) {
+        setIssuesErr(json?.error || "Could not load website issues.");
+        return;
+      }
+      setIssues(Array.isArray(json.issues) ? json.issues : []);
+      setOpenIssueCount(typeof json.openCount === "number" ? json.openCount : 0);
+    } catch {
+      setIssuesErr("Network error while loading website issues.");
+    } finally {
+      setIssuesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadIssues();
+    const onIssueCreated = () => {
+      loadIssues();
+    };
+    window.addEventListener("dailytracker:issue-created", onIssueCreated);
+    return () => window.removeEventListener("dailytracker:issue-created", onIssueCreated);
+  }, [loadIssues]);
+
+  const toggleIssueStatus = async (issue: IssueReportDTO) => {
+    const nextStatus = issue.status === "RESOLVED" ? "OPEN" : "RESOLVED";
+    setBusyIssueId(issue.id);
+    setIssuesErr(null);
+    try {
+      const res = await fetch(`/api/issues/${issue.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        setIssuesErr(j?.error || "Could not update issue status.");
+        return;
+      }
+      await loadIssues();
+    } finally {
+      setBusyIssueId(null);
+    }
+  };
+
+  const deleteIssue = async (id: string) => {
+    setBusyIssueId(id);
+    setIssuesErr(null);
+    try {
+      const res = await fetch(`/api/issues/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        setIssuesErr(j?.error || "Could not delete issue.");
+        return;
+      }
+      await loadIssues();
+    } finally {
+      setBusyIssueId(null);
+    }
+  };
+
+  const visibleIssues = issues.filter((it) =>
+    issuesFilter === "ALL" ? true : it.status === issuesFilter
+  );
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -232,12 +313,23 @@ export function SettingsClient() {
             Customize profile settings, AI label scanning, PIN lock, and the Unraid container icon.
           </p>
         </div>
-        <Badge variant="outline" className="font-mono text-xs tabular-nums">
-          {versionInfo.label}
-          {versionInfo.shortSha && versionInfo.shortSha !== "local"
-            ? ` · ${versionInfo.shortSha}`
-            : ""}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          {openIssueCount > 0 && (
+            <a
+              href="#website-issues"
+              className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary tabular-nums hover:bg-primary/15 transition-colors"
+            >
+              <MessageSquareWarning className="h-3.5 w-3.5 shrink-0" />
+              {openIssueCount} open {openIssueCount === 1 ? "issue" : "issues"}
+            </a>
+          )}
+          <Badge variant="outline" className="font-mono text-xs tabular-nums">
+            {versionInfo.label}
+            {versionInfo.shortSha && versionInfo.shortSha !== "local"
+              ? ` · ${versionInfo.shortSha}`
+              : ""}
+          </Badge>
+        </div>
       </div>
 
       {/* 1. Profile & Flare Threshold & PIN */}
@@ -332,7 +424,189 @@ export function SettingsClient() {
         </CardContent>
       </Card>
 
-      {/* 2. AI Vision Settings */}
+      {/* 2. Website Issues Log */}
+      <Card id="website-issues">
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-1">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <MessageSquareWarning className="h-5 w-5 text-primary" />
+                Website Issues Log
+              </CardTitle>
+              <CardDescription>
+                Bugs, camera quirks, and ideas logged from the floating Issue button.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label="Refresh website issues"
+              onClick={loadIssues}
+              disabled={issuesLoading}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${issuesLoading ? "animate-spin" : ""}`} />
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { value: "OPEN", label: `Open (${openIssueCount})` },
+                { value: "RESOLVED", label: "Resolved" },
+                { value: "ALL", label: "All" },
+              ] as const
+            ).map((pill) => {
+              const active = issuesFilter === pill.value;
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => setIssuesFilter(pill.value)}
+                  className={`h-8 px-3 rounded-full border text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                    active
+                      ? "bg-primary text-primary-foreground border-primary font-semibold"
+                      : "bg-background border-border text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {issuesErr && (
+            <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {issuesErr}
+            </div>
+          )}
+
+          {issuesLoading && issues.length === 0 ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              Loading issues...
+            </div>
+          ) : visibleIssues.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+              {issuesFilter === "OPEN"
+                ? "No open website issues logged right now."
+                : "No issues match this filter."}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visibleIssues.map((issue) => {
+                const isBusy = busyIssueId === issue.id;
+                const isCopied = copiedIssueId === issue.id;
+                return (
+                  <div
+                    key={issue.id}
+                    className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="text-[10px]">
+                        {ISSUE_CATEGORY_LABELS[issue.category] || issue.category}
+                      </Badge>
+                      <Badge
+                        variant={issue.status === "RESOLVED" ? "success" : "secondary"}
+                        className="text-[10px]"
+                      >
+                        {issue.status === "RESOLVED" ? "Resolved" : "Open"}
+                      </Badge>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {issue.pagePath}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground tabular-nums ml-auto">
+                        {new Date(issue.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+
+                    <div className="text-sm font-semibold text-foreground">{issue.summary}</div>
+
+                    {issue.description && (
+                      <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+                        {issue.description}
+                      </p>
+                    )}
+
+                    {issue.screenshotUrl && (
+                      <div>
+                        <a
+                          href={issue.screenshotUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-block rounded-md overflow-hidden border border-border hover:border-primary/60 transition-colors"
+                        >
+                          <img
+                            src={issue.screenshotUrl}
+                            alt={`Screenshot for ${issue.summary}`}
+                            className="h-20 w-auto max-w-[200px] object-cover bg-background"
+                          />
+                        </a>
+                      </div>
+                    )}
+
+                    {(issue.viewport || issue.appVersion) && (
+                      <div className="text-[10px] font-mono text-muted-foreground tabular-nums">
+                        {[issue.appVersion, issue.viewport ? `viewport ${issue.viewport}` : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={async () => {
+                          await navigator.clipboard
+                            ?.writeText(buildAntigravityIssuePrompt(issue))
+                            .catch(() => {});
+                          setCopiedIssueId(issue.id);
+                          setTimeout(() => setCopiedIssueId(null), 1600);
+                        }}
+                      >
+                        {isCopied ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {isCopied ? "Copied" : "Copy AI Prompt"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs"
+                        disabled={isBusy}
+                        onClick={() => toggleIssueStatus(issue)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {issue.status === "RESOLVED" ? "Reopen" : "Mark Resolved"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-xs text-destructive ml-auto"
+                        disabled={isBusy}
+                        onClick={() => deleteIssue(issue.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 3. AI Vision Settings */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
@@ -533,7 +807,7 @@ export function SettingsClient() {
         </CardContent>
       </Card>
 
-      {/* 3. Container & Site Icon */}
+      {/* 4. Container & Site Icon */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">

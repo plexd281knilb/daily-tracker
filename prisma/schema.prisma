@@ -97,3 +97,23 @@ model TriggerWatchItem {
   sourceNote String?
   createdAt  DateTime @default(now())
 }
+
+model IssueReport {
+  id            String    @id @default(cuid())
+  category      String    @default("BUG")
+  status        String    @default("OPEN")
+  pagePath      String
+  summary       String
+  description   String?
+  screenshotUrl String?
+  appVersion    String?
+  viewport      String?
+  screenSize    String?
+  userAgent     String?
+  resolvedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+}

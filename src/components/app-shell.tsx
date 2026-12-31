@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { DesktopSidebar, MobileBottomNav, MobileHeader } from "@/components/sidebar";
+import { IssueReporterButton } from "@/components/issue-reporter-button";
 import { PinLockGate } from "@/components/pin-lock-gate";
 import { useSession } from "@/components/session-context";
 
@@ -30,6 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
         <MobileBottomNav />
+        <IssueReporterButton />
       </div>
     </div>
   );

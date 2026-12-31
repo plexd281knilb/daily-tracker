@@ -72,3 +72,23 @@ export interface LogEntryDraft {
   source?: string;
   watchlistHits?: WatchHit[];
 }
+
+export type IssueCategory = "BUG" | "CAMERA" | "UI" | "IDEA";
+export type IssueStatus = "OPEN" | "RESOLVED";
+
+export interface IssueReportDTO {
+  id: string;
+  category: IssueCategory;
+  status: IssueStatus;
+  pagePath: string;
+  summary: string;
+  description: string | null;
+  screenshotUrl: string | null;
+  appVersion: string | null;
+  viewport: string | null;
+  screenSize: string | null;
+  userAgent: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

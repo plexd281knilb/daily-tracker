@@ -25,7 +25,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Image must be smaller than 8 MB." }, { status: 400 });
   }
 
-  const prefix = String(formData.get("kind") || "img").toLowerCase() === "hand" ? "hand" : "item";
+  const rawKind = String(formData.get("kind") || "img").toLowerCase();
+  const prefix = rawKind === "hand" ? "hand" : rawKind === "issue" ? "issue" : "item";
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const saved = await saveUploadedImage(bytes, prefix);

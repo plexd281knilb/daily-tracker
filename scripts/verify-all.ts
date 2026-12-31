@@ -26,6 +26,14 @@ import { GET as insightsGet } from "../src/app/api/insights/route";
 import { GET as csvGet } from "../src/app/api/export/csv/route";
 import { GET as uploadGet, } from "../src/app/api/uploads/[filename]/route";
 import { GET as iconGet } from "../src/app/api/icon/route";
+import { GET as issuesGet, POST as issuesPost } from "../src/app/api/issues/route";
+import { PATCH as issuePatch, DELETE as issueDelete } from "../src/app/api/issues/[id]/route";
+import {
+  buildAntigravityIssuePrompt,
+  getCandidateFilesForPath,
+  normalizeIssueCategory,
+  sanitizePagePath,
+} from "../src/lib/issues";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);
@@ -371,9 +379,145 @@ async function main() {
   assert(isValidGtinCheckDigit("036000291453") === false, "Corrupted UPC-A check digit must fail");
   console.log("PASS 7: Samsung Galaxy S26 rear main camera selection & GS1 check-digit guard verified");
 
+  // 8. Website Issues floating reporter API, validation, prompt builder & lifecycle
+  const uaIssue1 = await issuesGet(new NextRequest("http://localhost:3039/api/issues"));
+  const uaIssue2 = await issuesPost(new NextRequest("http://localhost:3039/api/issues", { method: "POST" }));
+  const uaIssue3 = await issuePatch(
+    new NextRequest("http://localhost:3039/api/issues/fake", { method: "PATCH" }),
+    { params: Promise.resolve({ id: "fake" }) }
+  );
+  const uaIssue4 = await issueDelete(
+    new NextRequest("http://localhost:3039/api/issues/fake", { method: "DELETE" }),
+    { params: Promise.resolve({ id: "fake" }) }
+  );
+  assert(
+    uaIssue1.status === 401 && uaIssue2.status === 401 && uaIssue3.status === 401 && uaIssue4.status === 401,
+    "All /api/issues routes must fail closed with 401"
+  );
+
+  assert(sanitizePagePath("history?d=1") === "/history?d=1", "sanitizePagePath must prepend leading slash");
+  assert(normalizeIssueCategory("CAMERA") === "CAMERA", "Valid category CAMERA must normalize cleanly");
+  assert(normalizeIssueCategory("unknown") === "BUG", "Unknown category must fall back to BUG");
+  assert(
+    getCandidateFilesForPath("/insights").some((f) => f.includes("insights-client.tsx")),
+    "Candidate files for /insights must include insights-client.tsx"
+  );
+
+  const shortIssue = await issuesPost(
+    new NextRequest("http://localhost:3039/api/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authCookie },
+      body: JSON.stringify({ summary: "x" }),
+    })
+  );
+  assert(shortIssue.status === 400, "Too-short issue summary must return 400");
+
+  for (const badUrl of ["https://evil.example/x.png", "javascript:alert(1)"]) {
+    const badShot = await issuesPost(
+      new NextRequest("http://localhost:3039/api/issues", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authCookie },
+        body: JSON.stringify({ summary: "Bad screenshot test", screenshotUrl: badUrl }),
+      })
+    );
+    assert(badShot.status === 400, `Malicious screenshotUrl (${badUrl}) must return 400`);
+  }
+
+  const createIssueRes = await issuesPost(
+    new NextRequest("http://localhost:3039/api/issues", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authCookie },
+      body: JSON.stringify({
+        category: "CAMERA",
+        pagePath: "/insights",
+        summary: "Scanner zoom button overlaps edge",
+        description: "Happens on S26 in portrait mode",
+        appVersion: "v1.1.0",
+        viewport: "390x844",
+      }),
+    })
+  );
+  assert(createIssueRes.status === 201, `Expected 201 creating issue, got ${createIssueRes.status}`);
+  const createdIssue = (await createIssueRes.json()).issue;
+
+  const prompt = buildAntigravityIssuePrompt({
+    ...createdIssue,
+    createdAt: String(createdIssue.createdAt),
+    updatedAt: String(createdIssue.updatedAt),
+    resolvedAt: createdIssue.resolvedAt ? String(createdIssue.resolvedAt) : null,
+  });
+  assert(
+    prompt.includes("Scanner zoom button overlaps edge") && prompt.includes("insights-client.tsx"),
+    "Antigravity issue prompt must include summary and candidate files"
+  );
+
+  const listAllRes = await issuesGet(
+    new NextRequest("http://localhost:3039/api/issues", { headers: authCookie })
+  );
+  const listAllJson = await listAllRes.json();
+  assert(
+    listAllRes.status === 200 && listAllJson.openCount === 1,
+    `Expected openCount === 1, got ${JSON.stringify(listAllJson)}`
+  );
+
+  const resolveRes = await issuePatch(
+    new NextRequest(`http://localhost:3039/api/issues/${createdIssue.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authCookie },
+      body: JSON.stringify({ status: "RESOLVED" }),
+    }),
+    { params: Promise.resolve({ id: createdIssue.id }) }
+  );
+  const resolveJson = await resolveRes.json();
+  assert(
+    resolveRes.status === 200 &&
+      resolveJson.issue.status === "RESOLVED" &&
+      Boolean(resolveJson.issue.resolvedAt),
+    "Resolving issue must set resolvedAt"
+  );
+
+  const listOpenRes = await issuesGet(
+    new NextRequest("http://localhost:3039/api/issues?status=OPEN", { headers: authCookie })
+  );
+  const listOpenJson = await listOpenRes.json();
+  assert(listOpenJson.openCount === 0, "Expected openCount === 0 after resolving");
+
+  const reopenRes = await issuePatch(
+    new NextRequest(`http://localhost:3039/api/issues/${createdIssue.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authCookie },
+      body: JSON.stringify({ status: "OPEN" }),
+    }),
+    { params: Promise.resolve({ id: createdIssue.id }) }
+  );
+  const reopenJson = await reopenRes.json();
+  assert(
+    reopenRes.status === 200 && reopenJson.issue.status === "OPEN" && reopenJson.issue.resolvedAt === null,
+    "Reopening issue must clear resolvedAt"
+  );
+
+  const delRes = await issueDelete(
+    new NextRequest(`http://localhost:3039/api/issues/${createdIssue.id}`, {
+      method: "DELETE",
+      headers: authCookie,
+    }),
+    { params: Promise.resolve({ id: createdIssue.id }) }
+  );
+  assert(delRes.status === 200, "Expected 200 deleting issue");
+
+  const delAgainRes = await issueDelete(
+    new NextRequest(`http://localhost:3039/api/issues/${createdIssue.id}`, {
+      method: "DELETE",
+      headers: authCookie,
+    }),
+    { params: Promise.resolve({ id: createdIssue.id }) }
+  );
+  assert(delAgainRes.status === 404, "Expected 404 deleting already-deleted issue");
+  console.log("PASS 8: Website Issues API fail-closed auth, validation, prompt builder & lifecycle verified");
+
   await prisma.$disconnect();
   console.log("==============================================");
-  console.log("  ALL 7 VERIFICATION SUITES PASSED");
+  console.log("  ALL 8 VERIFICATION SUITES PASSED");
   console.log("==============================================");
 }
 
